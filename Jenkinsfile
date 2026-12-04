@@ -1,19 +1,12 @@
-// Day 1 정답: 테스트 → 이미지 빌드 → ECR 푸시 (태그 = git 커밋 해시 7자리)
+// 심화 1 정답: 이미지 빌드 → Trivy 스캔(CRITICAL이면 실패) → 통과한 이미지만 푸시
 def SERVICES = ['frontend', 'product-api', 'order-api']
-
-def buildAndPush(String svc) {
-  sh """
-    docker build --target runtime --build-arg APP_VERSION=${env.TAG} \
-      -t ${env.REGISTRY}/shop/${svc}:${env.TAG} ${svc}
-    docker push ${env.REGISTRY}/shop/${svc}:${env.TAG}
-  """
-}
 
 pipeline {
   agent any
   options { timestamps() }
   environment {
     AWS_REGION = 'ap-northeast-2'
+    TRIVY_IMAGE = 'aquasec/trivy:latest'   // 강의 직전 버전 고정 권장
   }
 
   stages {
@@ -24,7 +17,6 @@ pipeline {
         stage('order-api')   { steps { sh 'docker build --target test -t test-order-api order-api' } }
       }
     }
-
     stage('ECR Login') {
       steps {
         script {
@@ -35,17 +27,39 @@ pipeline {
         sh 'aws ecr get-login-password | docker login --username AWS --password-stdin $REGISTRY'
       }
     }
-
-    stage('Build & Push') {
+    stage('Build') {
       steps {
         script {
-          parallel SERVICES.collectEntries { svc -> [(svc): { buildAndPush(svc) }] }
+          parallel SERVICES.collectEntries { svc -> [(svc): {
+            sh "docker build --target runtime --build-arg APP_VERSION=${env.TAG} -t ${env.REGISTRY}/shop/${svc}:${env.TAG} ${svc}"
+          }] }
+        }
+      }
+    }
+    stage('Scan') {
+      steps {
+        script {
+          SERVICES.each { svc ->
+            sh """
+              docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache \
+                ${env.TRIVY_IMAGE} image --severity CRITICAL --exit-code 1 --ignore-unfixed --no-progress \
+                ${env.REGISTRY}/shop/${svc}:${env.TAG}
+            """
+          }
+        }
+      }
+    }
+    stage('Push') {
+      steps {
+        script {
+          parallel SERVICES.collectEntries { svc -> [(svc): {
+            sh "docker push ${env.REGISTRY}/shop/${svc}:${env.TAG}"
+          }] }
         }
       }
     }
   }
-
   post {
-    success { echo "푸시 완료: shop/*:${env.TAG}" }
+    failure { echo '테스트 또는 취약점 검사 실패 — 이미지를 푸시하지 않았습니다' }
   }
 }
