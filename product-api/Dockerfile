@@ -17,4 +17,4 @@ ENV APP_VERSION=${APP_VERSION}
 RUN useradd -u 10001 app
 USER app
 EXPOSE 5000
-CMD ["gunicorn", "-b", "0.0.0.0:5001", "-w", "2", "app:app"]
+CMD ["gunicorn", "-b", "0.0.0.0:5000", "-w", "2", "app:app"]
