@@ -90,3 +90,5 @@ pipeline {
     success { echo "매니페스트 갱신 완료: ${env.TAG ?: '테스트만 실행'}" }
   }
 }
+
+##
