@@ -1,4 +1,4 @@
-// Day 1 정답: 테스트 → 이미지 빌드 → ECR 푸시 (태그 = git 커밋 해시 7자리)
+// Day 2 정답: 테스트 → 이미지 빌드 → ECR 푸시 → ECS 롤링 배포(main 브랜치만)
 def SERVICES = ['frontend', 'product-api', 'order-api']
 
 def buildAndPush(String svc) {
@@ -43,9 +43,15 @@ pipeline {
         }
       }
     }
+
+    stage('Deploy ECS') {
+      when { branch 'main' }
+      steps { sh 'bash ecs/deploy.sh $TAG' }
+    }
   }
 
   post {
-    success { echo "푸시 완료: shop/*:${env.TAG}" }
+    success { echo "배포 완료: shop/*:${env.TAG}" }
+    failure { echo '실패 — 테스트·빌드 오류이거나 자동 롤백됨 (콘솔 로그 확인)' }
   }
 }
