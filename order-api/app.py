@@ -1,4 +1,5 @@
 """order-api: 주문 서비스 (Flask + SQLite)"""
+# blue/green 실습
 import os
 import sqlite3
 
