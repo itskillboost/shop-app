@@ -18,7 +18,7 @@ def test_health(tmp_path):
 def test_list_products(tmp_path):
     res = make_client(tmp_path).get("/api/products")
     assert res.status_code == 200
-    assert len(res.get_json()["items"]) == 3
+    assert len(res.get_json()["items"]) == 4
 
 
 def test_get_missing_product(tmp_path):
