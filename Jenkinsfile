@@ -1,4 +1,4 @@
-// Day 1 정답: 테스트 → 이미지 빌드 → ECR 푸시 (태그 = git 커밋 해시 7자리)
+// Day 1 정답: 테스트 → 이미지 빌드 → ECR 푸시 (태그 = git 커밋 해시 7자리) 다시 수행
 def SERVICES = ['frontend', 'product-api', 'order-api']
 
 def buildAndPush(String svc) {
