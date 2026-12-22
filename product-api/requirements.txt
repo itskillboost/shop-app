@@ -1,3 +1,2 @@
 flask==3.1.*
 gunicorn==23.*
-django==3.2.0
