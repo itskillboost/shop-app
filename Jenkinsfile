@@ -1,5 +1,7 @@
-// Day 3 정답: 테스트 → 이미지 빌드 → ECR 푸시 → 매니페스트 저장소의 dev 이미지 태그 커밋(main만)
-// 실제 배포는 Argo CD가 매니페스트 저장소를 보고 한다 (Jenkins는 클러스터에 접근하지 않음)
+// Day 4 정답: 브랜치별로 하는 일이 다르다
+//   main 이외 브랜치·PR : Test만
+//   main               : Test → Build & Push → dev 매니페스트 커밋 → 승인 대기 → prod 매니페스트 커밋
+// 배포는 Argo CD가 하고, order-api는 Argo Rollouts 카나리 단계로 바뀐다.
 def SERVICES = ['frontend', 'product-api', 'order-api']
 
 def buildAndPush(String svc) {
@@ -8,6 +10,22 @@ def buildAndPush(String svc) {
       -t ${env.REGISTRY}/shop/${svc}:${env.TAG} ${svc}
     docker push ${env.REGISTRY}/shop/${svc}:${env.TAG}
   """
+}
+
+// 매니페스트 저장소의 overlays/<환경> 이미지 태그를 바꿔 커밋한다
+def updateManifest(String target) {
+  withCredentials([usernamePassword(credentialsId: 'github-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+    sh """
+      rm -rf manifests
+      git clone -q https://\$GH_USER:\$GH_TOKEN@github.com/\$GH_USER/shop-manifests.git manifests
+      cd manifests
+      ACCOUNT_ID=\${REGISTRY%%.*} bash set-images.sh ${target} \$TAG
+      git config user.name  "jenkins"
+      git config user.email "jenkins@shop.local"
+      git commit -am "deploy(${target}): shop/* \$TAG" || echo "변경 없음"
+      git push -q origin main
+    """
+  }
 }
 
 pipeline {
@@ -27,6 +45,7 @@ pipeline {
     }
 
     stage('ECR Login') {
+      when { branch 'main' }
       steps {
         script {
           def account = sh(returnStdout: true, script: 'aws sts get-caller-identity --query Account --output text').trim()
@@ -38,6 +57,7 @@ pipeline {
     }
 
     stage('Build & Push') {
+      when { branch 'main' }
       steps {
         script {
           parallel SERVICES.collectEntries { svc -> [(svc): { buildAndPush(svc) }] }
@@ -45,26 +65,28 @@ pipeline {
       }
     }
 
-    stage('Update Manifest') {
+    stage('Deploy dev') {
+      when { branch 'main' }
+      steps { script { updateManifest('dev') } }
+    }
+
+    stage('Approve prod') {
       when { branch 'main' }
       steps {
-        withCredentials([usernamePassword(credentialsId: 'github-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
-          sh '''
-            rm -rf manifests
-            git clone -q https://$GH_USER:$GH_TOKEN@github.com/$GH_USER/shop-manifests.git manifests
-            cd manifests
-            ACCOUNT_ID=${REGISTRY%%.*} bash set-images.sh dev $TAG
-            git config user.name  "jenkins"
-            git config user.email "jenkins@shop.local"
-            git commit -am "deploy(dev): shop/* $TAG" || echo "변경 없음"
-            git push -q origin main
-          '''
+        // 30분 안에 아무도 누르지 않으면 이 빌드는 중단(ABORTED)되고 prod는 그대로다
+        timeout(time: 30, unit: 'MINUTES') {
+          input message: "dev 확인 후 ${env.TAG}을(를) prod에 배포할까요?", ok: '배포'
         }
       }
+    }
+
+    stage('Deploy prod') {
+      when { branch 'main' }
+      steps { script { updateManifest('prod') } }
     }
   }
 
   post {
-    success { echo "매니페스트 갱신 완료: dev → ${env.TAG} (Argo CD가 곧 동기화)" }
+    success { echo "매니페스트 갱신 완료: ${env.TAG ?: '테스트만 실행'}" }
   }
 }
