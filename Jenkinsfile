@@ -1,4 +1,5 @@
-// Day 2 정답: 테스트 → 이미지 빌드 → ECR 푸시 → ECS 롤링 배포(main 브랜치만)
+// Day 3 정답: 테스트 → 이미지 빌드 → ECR 푸시 → 매니페스트 저장소의 dev 이미지 태그 커밋(main만)
+// 실제 배포는 Argo CD가 매니페스트 저장소를 보고 한다 (Jenkins는 클러스터에 접근하지 않음)
 def SERVICES = ['frontend', 'product-api', 'order-api']
 
 def buildAndPush(String svc) {
@@ -44,14 +45,26 @@ pipeline {
       }
     }
 
-    stage('Deploy ECS') {
+    stage('Update Manifest') {
       when { branch 'main' }
-      steps { sh 'bash ecs/deploy.sh $TAG' }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'github-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+          sh '''
+            rm -rf manifests
+            git clone -q https://$GH_USER:$GH_TOKEN@github.com/$GH_USER/shop-manifests.git manifests
+            cd manifests
+            ACCOUNT_ID=${REGISTRY%%.*} bash set-images.sh dev $TAG
+            git config user.name  "jenkins"
+            git config user.email "jenkins@shop.local"
+            git commit -am "deploy(dev): shop/* $TAG" || echo "변경 없음"
+            git push -q origin main
+          '''
+        }
+      }
     }
   }
 
   post {
-    success { echo "배포 완료: shop/*:${env.TAG}" }
-    failure { echo '실패 — 테스트·빌드 오류이거나 자동 롤백됨 (콘솔 로그 확인)' }
+    success { echo "매니페스트 갱신 완료: dev → ${env.TAG} (Argo CD가 곧 동기화)" }
   }
 }
